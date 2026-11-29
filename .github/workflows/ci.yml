@@ -57,6 +57,7 @@ jobs:
             tests/test_context_safety_evaluation.py \
             tests/test_to_jsonl.py \
             tests/test_service_api.py \
+            tests/test_service_benchmark.py \
             tests/test_service_pipeline.py \
             retriever/artifacts.py \
             retriever/bm25_retriever.py \
@@ -88,6 +89,7 @@ jobs:
             tests/test_context_safety_evaluation.py \
             tests/test_to_jsonl.py \
             tests/test_service_api.py \
+            tests/test_service_benchmark.py \
             tests/test_service_pipeline.py \
             retriever/artifacts.py \
             retriever/bm25_retriever.py \
@@ -110,6 +112,7 @@ jobs:
             tests/test_to_jsonl.py \
             tests/test_llm.py \
             tests/test_live_benchmark.py \
+            tests/test_service_benchmark.py \
             tests/test_service_pipeline.py \
             tests/test_service_api.py
 
