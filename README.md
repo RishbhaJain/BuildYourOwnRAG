@@ -116,11 +116,17 @@ precision limitation visible rather than claiming that prompt injection is solve
 
 ### Serving overhead
 
-| Configuration | Requests | p50 latency | p95 latency | Throughput |
-|---|---:|---:|---:|---:|
-| Deterministic mocked retrieval and generation | 1,000 | **0.493 ms** | **0.758 ms** | **1,827.68 req/s** |
+| Mode | Requests | p50 latency | p95 latency | Throughput | Provider calls |
+|---|---:|---:|---:|---:|---:|
+| Cache bypassed | 1,000 | **3.494 ms** | **4.118 ms** | **284.72 req/s** | 1,000 |
+| Warm cache | 1,000 | **3.475 ms** | **4.496 ms** | **278.30 req/s** | 0 |
 
-This reference benchmark isolates FastAPI and orchestration overhead. It does not represent embedding-model or OpenRouter latency. Reproduce it with:
+This reference benchmark isolates FastAPI and orchestration overhead. It verifies
+that the baseline executes deterministic mocked retrieval and generation on every
+request, while the warm-cache mode makes zero mocked provider calls. The trivial
+mock stages are cheaper than cache synchronization in this environment, so these
+numbers do not claim a cache speedup or represent embedding-model or OpenRouter
+latency. Reproduce both paths with:
 
 ```bash
 python -m benchmarks.benchmark_service --iterations 1000 --warmup 50

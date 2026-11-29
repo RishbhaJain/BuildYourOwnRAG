@@ -1,8 +1,28 @@
 {
+  "schema_version": 2,
   "configuration": "FastAPI TestClient with deterministic mocked retrieval and generation",
-  "iterations": 1000,
-  "warmup_requests": 50,
-  "p50_latency_ms": 0.493,
-  "p95_latency_ms": 0.758,
-  "throughput_requests_per_second": 1827.68
+  "iterations_per_mode": 1000,
+  "warmup_requests_per_mode": 50,
+  "results": [
+    {
+      "mode": "baseline_cache_bypassed",
+      "p50_latency_ms": 3.494,
+      "p95_latency_ms": 4.118,
+      "throughput_requests_per_second": 284.72,
+      "cache_status_counts": {
+        "bypass": 1000
+      },
+      "provider_calls": 1000
+    },
+    {
+      "mode": "optimized_warm_cache",
+      "p50_latency_ms": 3.475,
+      "p95_latency_ms": 4.496,
+      "throughput_requests_per_second": 278.3,
+      "cache_status_counts": {
+        "hit": 1000
+      },
+      "provider_calls": 0
+    }
+  ]
 }
