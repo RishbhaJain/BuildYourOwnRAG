@@ -3,6 +3,7 @@
 Provider calls are mocked so the suite runs without network access or an API key.
 """
 
+import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -91,6 +92,73 @@ def test_provider_retry_honors_bounded_retry_after(mock_post, mock_sleep):
     assert mock_post.call_count == 2
     success.close.assert_called_once()
     mock_sleep.assert_called_once_with(5.0)
+
+
+@patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"})
+@patch("llm.requests.post")
+@pytest.mark.parametrize(
+    ("usage", "message"),
+    [
+        (
+            {"prompt_tokens": -1, "completion_tokens": 1, "total_tokens": 0},
+            "prompt_tokens must be a non-negative integer",
+        ),
+        (
+            {"prompt_tokens": True, "completion_tokens": 1, "total_tokens": 2},
+            "prompt_tokens must be a non-negative integer",
+        ),
+        (
+            {"prompt_tokens": 4, "completion_tokens": 1, "total_tokens": 6},
+            "token totals are inconsistent",
+        ),
+        (
+            {
+                "prompt_tokens": 4,
+                "completion_tokens": 1,
+                "total_tokens": 5,
+                "cost": float("nan"),
+            },
+            "cost must be a finite non-negative number",
+        ),
+    ],
+)
+def test_streaming_provider_usage_fails_closed_when_invalid(mock_post, usage, message):
+    response = _provider_response(
+        200,
+        stream_lines=[
+            'data: {"choices":[{"delta":{"content":"Answer"}}]}',
+            f"data: {json.dumps({'usage': usage})}",
+            "data: [DONE]",
+        ],
+    )
+    mock_post.return_value = response
+
+    with pytest.raises(RuntimeError, match=message):
+        call_llm_with_metrics("question")
+
+    response.close.assert_called_once()
+
+
+@patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"})
+@patch("llm.requests.post")
+def test_streaming_response_allows_missing_optional_usage(mock_post):
+    response = _provider_response(
+        200,
+        stream_lines=[
+            'data: {"choices":[{"delta":{"content":"Answer"}}]}',
+            "data: [DONE]",
+        ],
+    )
+    mock_post.return_value = response
+
+    result = call_llm_with_metrics("question")
+
+    assert result.content == "Answer"
+    assert result.prompt_tokens is None
+    assert result.completion_tokens is None
+    assert result.total_tokens is None
+    assert result.cost_usd is None
+    assert result.ttft_seconds is not None
 
 
 @patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"})
