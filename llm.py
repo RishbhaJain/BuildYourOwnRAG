@@ -112,6 +112,49 @@ class LLMResponse:
     ttft_seconds: float | None
 
 
+def _optional_usage_integer(usage: dict[str, object], field: str) -> int | None:
+    value = usage.get(field)
+    if value is None:
+        return None
+    if type(value) is not int or value < 0:
+        raise RuntimeError(
+            f"OpenRouter usage field {field} must be a non-negative integer"
+        )
+    return value
+
+
+def _validated_provider_usage(
+    usage: dict[str, object],
+) -> tuple[int | None, int | None, int | None, float | None]:
+    """Validate provider-reported usage before it reaches metrics and benchmarks."""
+    prompt_tokens = _optional_usage_integer(usage, "prompt_tokens")
+    completion_tokens = _optional_usage_integer(usage, "completion_tokens")
+    total_tokens = _optional_usage_integer(usage, "total_tokens")
+    if (
+        prompt_tokens is not None
+        and completion_tokens is not None
+        and total_tokens is not None
+        and prompt_tokens + completion_tokens != total_tokens
+    ):
+        raise RuntimeError("OpenRouter usage token totals are inconsistent")
+
+    raw_cost = usage.get("cost")
+    if raw_cost is None:
+        cost = None
+    elif (
+        isinstance(raw_cost, bool)
+        or not isinstance(raw_cost, int | float)
+        or not math.isfinite(float(raw_cost))
+        or raw_cost < 0
+    ):
+        raise RuntimeError(
+            "OpenRouter usage field cost must be a finite non-negative number"
+        )
+    else:
+        cost = float(raw_cost)
+    return prompt_tokens, completion_tokens, total_tokens, cost
+
+
 def call_llm(
     query: str,
     system_prompt: str = "",
@@ -236,7 +279,10 @@ def call_llm_with_metrics(
             if line == "[DONE]":
                 break
             payload = json.loads(line)
-            if payload.get("usage"):
+            if "usage" in payload and payload["usage"] is not None:
+                if not isinstance(payload["usage"], dict):
+                    raise RuntimeError("OpenRouter usage payload must be an object")
+                _validated_provider_usage(payload["usage"])
                 usage = payload["usage"]
             choices = payload.get("choices") or []
             if not choices:
@@ -262,17 +308,14 @@ def call_llm_with_metrics(
     content = "".join(content_parts).strip()
     if not content:
         raise RuntimeError("OpenRouter streaming response contained no text")
-
-    def optional_int(name: str) -> int | None:
-        value = usage.get(name)
-        return int(value) if value is not None else None
-
-    cost = usage.get("cost")
+    prompt_tokens, completion_tokens, total_tokens, cost = _validated_provider_usage(
+        usage
+    )
     return LLMResponse(
         content=content,
-        prompt_tokens=optional_int("prompt_tokens"),
-        completion_tokens=optional_int("completion_tokens"),
-        total_tokens=optional_int("total_tokens"),
-        cost_usd=float(cost) if cost is not None else None,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=total_tokens,
+        cost_usd=cost,
         ttft_seconds=ttft_seconds,
     )

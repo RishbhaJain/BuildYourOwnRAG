@@ -205,6 +205,7 @@ flowchart TD
 - **Efficient inference path:** the embedding model, FAISS index, corpus, and BM25 state load once at process startup.
 - **Measured online serving:** FastAPI endpoints return selected chunk IDs plus embedding, dense retrieval, BM25, fusion, generation, and total latency.
 - **Operational visibility:** Prometheus counters, readiness state, request/failure/fallback rates, and per-stage latency histograms.
+- **Provider telemetry integrity:** streamed token counts and cost are validated for type, range, finiteness, and token-total consistency before they reach metrics or live benchmark artifacts.
 - **Request correlation:** each API response returns a bounded `X-Request-ID` in both
   its headers and answer payload, while structured logs retain the same identifier.
 - **Overload protection:** bounded inference concurrency rejects excess work with HTTP 503 and `Retry-After` instead of allowing unbounded queue growth.
