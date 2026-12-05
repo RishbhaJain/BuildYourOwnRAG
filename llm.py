@@ -4,6 +4,7 @@ import math
 import os
 import time
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -32,8 +33,16 @@ def _retry_delay_seconds(response: requests.Response, retry_number: int) -> floa
         try:
             delay = float(retry_after)
         except ValueError:
-            delay = -1.0
-        if delay >= 0:
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                delay = (
+                    retry_at.timestamp() - time.time()
+                    if retry_at.tzinfo is not None
+                    else math.nan
+                )
+            except (OverflowError, TypeError, ValueError):
+                delay = math.nan
+        if math.isfinite(delay) and delay >= 0:
             return min(delay, PROVIDER_MAX_RETRY_DELAY_SECONDS)
     return min(
         PROVIDER_RETRY_BACKOFF_SECONDS * (2 ** (retry_number - 1)),

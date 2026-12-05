@@ -4,12 +4,19 @@ Provider calls are mocked so the suite runs without network access or an API key
 """
 
 import json
+from datetime import UTC, datetime
+from email.utils import format_datetime
 from unittest.mock import Mock, patch
 
 import pytest
 import requests
 
-from llm import LLMResponse, call_llm, call_llm_with_metrics
+from llm import (
+    PROVIDER_RETRY_BACKOFF_SECONDS,
+    LLMResponse,
+    call_llm,
+    call_llm_with_metrics,
+)
 from llms.llm_pipeline import (
     GenerationResult,
     ProviderGenerationError,
@@ -92,6 +99,47 @@ def test_provider_retry_honors_bounded_retry_after(mock_post, mock_sleep):
     assert mock_post.call_count == 2
     success.close.assert_called_once()
     mock_sleep.assert_called_once_with(5.0)
+
+
+@patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"})
+@patch("llm.time.sleep")
+@patch("llm.requests.post")
+def test_provider_retry_honors_http_date_retry_after(mock_post, mock_sleep):
+    now = 1_800_000_000.0
+    retry_at = format_datetime(
+        datetime.fromtimestamp(now + 3, UTC),
+        usegmt=True,
+    )
+    limited = _provider_response(429, headers={"Retry-After": retry_at})
+    success = _provider_response(
+        200,
+        payload={"choices": [{"message": {"content": "Recovered"}}]},
+    )
+    mock_post.side_effect = [limited, success]
+
+    with patch("llm.time.time", return_value=now):
+        assert call_llm("question") == "Recovered"
+
+    assert mock_post.call_count == 2
+    limited.close.assert_called_once()
+    success.close.assert_called_once()
+    mock_sleep.assert_called_once_with(3.0)
+
+
+@patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"})
+@patch("llm.time.sleep")
+@patch("llm.requests.post")
+def test_provider_retry_falls_back_for_invalid_retry_after(mock_post, mock_sleep):
+    limited = _provider_response(503, headers={"Retry-After": "not-a-date"})
+    success = _provider_response(
+        200,
+        payload={"choices": [{"message": {"content": "Recovered"}}]},
+    )
+    mock_post.side_effect = [limited, success]
+
+    assert call_llm("question") == "Recovered"
+
+    mock_sleep.assert_called_once_with(PROVIDER_RETRY_BACKOFF_SECONDS)
 
 
 @patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"})
