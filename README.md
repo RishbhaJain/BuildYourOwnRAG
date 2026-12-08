@@ -457,7 +457,9 @@ These tests require no model download, external service, or API key. CI also bui
 - The service separates query embedding from FAISS search so both stages can be measured independently.
 - Repeated successful queries are cached by whitespace-trimmed, case-sensitive question and retrieval depth; every result reports `hit`, `miss`, or `bypass`, so disabled and intentionally skipped caches are not counted as misses.
 - Liveness remains available when model initialization fails, while readiness correctly returns HTTP 503.
-- API failures return a stable public error and keep backend details in server logs.
+- API failures return a stable public error. Failure logs retain the bounded request
+  ID and exception class without recording exception messages or chained provider
+  details that may contain sensitive content.
 - Safe caller request IDs are propagated across API headers, answer payloads, and
   structured success/failure logs for incident correlation.
 - Inference admission caps concurrent work and exposes queue wait, in-flight load,

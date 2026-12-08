@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import re
+import sys
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -97,10 +98,14 @@ def create_app(
             app.state.pipeline = await run_in_threadpool(pipeline_factory)
             metrics.set_ready(True)
             logger.info("RAG pipeline loaded and ready.")
-        except Exception as exc:
-            app.state.startup_error = type(exc).__name__
+        except Exception:  # noqa: BLE001 - readiness must expose any startup failure
+            error_type = type(sys.exception()).__name__
+            app.state.startup_error = error_type
             metrics.set_ready(False)
-            logger.exception("RAG pipeline failed to initialize.")
+            logger.error(
+                "RAG pipeline failed to initialize.",
+                extra={"error_type": error_type},
+            )
         yield
         metrics.set_ready(False)
 
@@ -183,17 +188,26 @@ def create_app(
                 time.perf_counter() - started,
                 category="provider",
             )
-            logger.exception(
+            logger.error(
                 "LLM provider failed during RAG inference.",
-                extra=log_context,
+                extra={
+                    **log_context,
+                    "error_type": type(sys.exception()).__name__,
+                },
             )
             raise HTTPException(status_code=502, detail="LLM provider failed") from None
-        except Exception:
+        except Exception:  # noqa: BLE001 - API boundary converts unknown failures
             metrics.observe_failure(
                 time.perf_counter() - started,
                 category="internal",
             )
-            logger.exception("RAG answer request failed.", extra=log_context)
+            logger.error(
+                "RAG answer request failed.",
+                extra={
+                    **log_context,
+                    "error_type": type(sys.exception()).__name__,
+                },
+            )
             raise HTTPException(
                 status_code=500, detail="RAG inference failed"
             ) from None
