@@ -108,18 +108,30 @@ def test_whitespace_question_is_rejected():
         assert response.status_code == 422
 
 
-def test_failed_startup_keeps_liveness_endpoint_available():
+def test_failed_startup_keeps_liveness_endpoint_available(caplog):
     def fail_to_load():
-        raise RuntimeError("model unavailable")
+        raise RuntimeError("model unavailable: secret-startup-path")
 
-    with TestClient(create_app(fail_to_load)) as client:
+    with (
+        caplog.at_level("ERROR", logger="service.app"),
+        TestClient(create_app(fail_to_load)) as client,
+    ):
         assert client.get("/health").status_code == 200
         response = client.get("/ready")
-        assert response.status_code == 503
-        assert response.json() == {
-            "status": "not_ready",
-            "reason": "RuntimeError",
-        }
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "not_ready",
+        "reason": "RuntimeError",
+    }
+    assert "secret-startup-path" not in caplog.text
+    failed = next(
+        record
+        for record in caplog.records
+        if record.message == "RAG pipeline failed to initialize."
+    )
+    assert failed.error_type == "RuntimeError"
+    assert failed.exc_info is None
 
 
 def test_inference_failure_is_counted_without_leaking_exception_details(caplog):
@@ -149,20 +161,35 @@ def test_inference_failure_is_counted_without_leaking_exception_details(caplog):
         if record.message == "RAG answer request failed."
     ]
     assert any(record.request_id == request_id for record in failed)
+    assert all(record.error_type == "RuntimeError" for record in failed)
+    assert all(record.exc_info is None for record in failed)
+    assert "secret backend detail" not in caplog.text
 
 
-def test_provider_failure_returns_bad_gateway_and_is_counted_separately():
+def test_provider_failure_returns_bad_gateway_and_is_counted_separately(caplog):
     class ProviderFailurePipeline:
         def answer(self, question, top_k, use_cache):
             raise ProviderGenerationError("private provider detail")
 
-    with TestClient(create_app(lambda: ProviderFailurePipeline())) as client:
+    with (
+        caplog.at_level("ERROR", logger="service.app"),
+        TestClient(create_app(lambda: ProviderFailurePipeline())) as client,
+    ):
         response = client.post("/answer", json={"question": "test"})
-        assert response.status_code == 502
-        assert response.json() == {"detail": "LLM provider failed"}
         metrics = client.get("/metrics").text
-        assert 'rag_requests_total{status="error"} 1.0' in metrics
-        assert 'rag_request_failures_total{category="provider"} 1.0' in metrics
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "LLM provider failed"}
+    assert 'rag_requests_total{status="error"} 1.0' in metrics
+    assert 'rag_request_failures_total{category="provider"} 1.0' in metrics
+    assert "private provider detail" not in caplog.text
+    failed = next(
+        record
+        for record in caplog.records
+        if record.message == "LLM provider failed during RAG inference."
+    )
+    assert failed.error_type == "ProviderGenerationError"
+    assert failed.exc_info is None
 
 
 def test_provider_total_tokens_are_exposed_in_metrics():
