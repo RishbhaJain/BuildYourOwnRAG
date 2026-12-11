@@ -102,6 +102,50 @@ def test_malformed_caller_request_id_is_replaced():
     assert response.json()["request_id"] == generated
 
 
+def test_bearer_auth_rejects_unauthorized_inference_without_using_capacity():
+    with TestClient(
+        create_app(build_mock_pipeline, api_key="deployment-secret")
+    ) as client:
+        for authorization in (None, "Basic deployment-secret", "Bearer wrong-secret"):
+            headers = {"Authorization": authorization} if authorization else {}
+            response = client.post(
+                "/answer",
+                headers=headers,
+                json={"question": "protected question"},
+            )
+            assert response.status_code == 401
+            assert response.json() == {"detail": "Invalid or missing bearer token"}
+            assert response.headers["WWW-Authenticate"] == "Bearer"
+
+        metrics = client.get("/metrics").text
+        assert "rag_auth_rejections_total 3.0" in metrics
+        assert "rag_in_flight_requests 0.0" in metrics
+
+
+def test_bearer_auth_from_environment_allows_exact_token_and_leaves_probes_public(
+    monkeypatch,
+):
+    monkeypatch.setenv("RAG_API_KEY", "deployment-secret")
+    with TestClient(create_app(build_mock_pipeline)) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/ready").status_code == 200
+        assert client.get("/metrics").status_code == 200
+
+        response = client.post(
+            "/answer",
+            headers={"Authorization": "Bearer deployment-secret"},
+            json={"question": "authorized question"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Mock answer"
+
+
+def test_bearer_auth_configuration_rejects_surrounding_whitespace():
+    with pytest.raises(ValueError, match="surrounding whitespace"):
+        create_app(build_mock_pipeline, api_key=" secret ")
+
+
 def test_whitespace_question_is_rejected():
     with TestClient(create_app(build_mock_pipeline)) as client:
         response = client.post("/answer", json={"question": "   "})

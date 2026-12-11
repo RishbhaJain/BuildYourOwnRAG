@@ -64,6 +64,11 @@ class ServiceMetrics:
             "RAG requests rejected because inference capacity was exhausted.",
             registry=self.registry,
         )
+        self.auth_rejections = Counter(
+            "rag_auth_rejections_total",
+            "RAG inference requests rejected by bearer-token authentication.",
+            registry=self.registry,
+        )
         self.in_flight_requests = Gauge(
             "rag_in_flight_requests",
             "RAG answer requests currently holding an inference-capacity slot.",
@@ -124,6 +129,9 @@ class ServiceMetrics:
 
     def observe_request_finished(self) -> None:
         self.in_flight_requests.dec()
+
+    def observe_auth_rejection(self) -> None:
+        self.auth_rejections.inc()
 
     def observe_success(
         self,

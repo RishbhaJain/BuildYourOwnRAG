@@ -297,10 +297,16 @@ Install the serving dependencies, then start Uvicorn:
 ```bash
 python -m pip install -r requirements-service.txt
 export RAG_AUTO_DOWNLOAD_MODEL=1
+export RAG_API_KEY="replace-with-a-deployment-secret"
 uvicorn service.app:app --host 0.0.0.0 --port 8000
 ```
 
 Production startup loads the model and retrieval state once. If `data/faiss_index.bin` is absent, the service rebuilds it from the checked-in embeddings before reporting ready.
+
+When `RAG_API_KEY` is set, `/answer` requires that exact value as a bearer token.
+Comparison is constant-time, rejected requests never consume an inference slot, and
+health, readiness, and Prometheus probes remain public. Leaving the variable unset
+keeps local and mock-mode development credential-free.
 
 Inference admission defaults to four concurrent requests and a 50 ms queue wait.
 Tune those limits for the deployed CPU, memory, and provider quota:
@@ -325,6 +331,7 @@ Request an answer:
 
 ```bash
 curl -X POST http://localhost:8000/answer \
+  -H "Authorization: Bearer ${RAG_API_KEY}" \
   -H "Content-Type: application/json" \
   -d '{"question":"Who leads the GamesCrafters group?","top_k":5}'
 ```
@@ -379,6 +386,7 @@ The endpoint exposes:
 - `rag_in_flight_requests`
 - `rag_admission_wait_seconds{outcome="admitted|rejected"}`
 - `rag_overload_rejections_total`
+- `rag_auth_rejections_total`
 - `rag_service_ready`
 
 Prometheus can calculate p50 and p95 latency from the request and stage histograms.
@@ -475,5 +483,5 @@ These tests require no model download, external service, or API key. CI also bui
 - Grounding diagnostics measure lexical evidence coverage, not semantic entailment; supported wording can still be factually wrong.
 - The committed latency benchmark measures deterministic serving overhead, not live model or provider latency.
 - Full generation requires an OpenRouter key, local model storage, and enough memory for the embedding model.
-- Authentication, rate limiting, cross-service distributed tracing, and multi-worker Prometheus aggregation are not yet implemented.
+- Per-client rate limiting, cross-service distributed tracing, and multi-worker Prometheus aggregation are not yet implemented.
 - Web content and reference answers are a point-in-time snapshot and should be refreshed before evaluating current facts.
