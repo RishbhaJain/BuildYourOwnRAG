@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from llms.llm_pipeline import ProviderGenerationError
 from service.admission import RequestAdmissionController
+from service.auth import BearerTokenAuthenticator
 from service.metrics import ServiceMetrics
 from service.pipeline import RAGPipeline, create_pipeline_from_environment
 
@@ -73,6 +74,7 @@ def create_app(
     *,
     max_concurrent_requests: int | None = None,
     queue_timeout_seconds: float | None = None,
+    api_key: str | None = None,
 ) -> FastAPI:
     metrics = ServiceMetrics()
     max_concurrent_requests = (
@@ -89,6 +91,8 @@ def create_app(
         max_concurrent_requests=max_concurrent_requests,
         queue_timeout_seconds=queue_timeout_seconds,
     )
+    configured_api_key = api_key if api_key is not None else os.getenv("RAG_API_KEY")
+    authenticator = BearerTokenAuthenticator(configured_api_key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -117,6 +121,7 @@ def create_app(
     )
     app.state.metrics = metrics
     app.state.admission = admission
+    app.state.authenticator = authenticator
 
     @app.middleware("http")
     async def correlate_request(request: Request, call_next):
@@ -156,6 +161,13 @@ def create_app(
     async def answer(payload: AnswerRequest, request: Request):
         request_id = request.state.request_id
         log_context = {"request_id": request_id}
+        if not authenticator.is_authorized(request.headers.get("Authorization")):
+            metrics.observe_auth_rejection()
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or missing bearer token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         pipeline = app.state.pipeline
         if pipeline is None:
             raise HTTPException(status_code=503, detail="RAG pipeline is not ready")
