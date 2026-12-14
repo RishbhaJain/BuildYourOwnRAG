@@ -69,6 +69,11 @@ class ServiceMetrics:
             "RAG inference requests rejected by bearer-token authentication.",
             registry=self.registry,
         )
+        self.rate_limit_rejections = Counter(
+            "rag_rate_limit_rejections_total",
+            "RAG inference requests rejected by per-client rate limiting.",
+            registry=self.registry,
+        )
         self.in_flight_requests = Gauge(
             "rag_in_flight_requests",
             "RAG answer requests currently holding an inference-capacity slot.",
@@ -132,6 +137,10 @@ class ServiceMetrics:
 
     def observe_auth_rejection(self) -> None:
         self.auth_rejections.inc()
+
+    def observe_rate_limit_rejection(self) -> None:
+        self.requests.labels(status="rate_limited").inc()
+        self.rate_limit_rejections.inc()
 
     def observe_success(
         self,

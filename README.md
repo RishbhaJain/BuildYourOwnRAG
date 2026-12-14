@@ -209,6 +209,7 @@ flowchart TD
 - **Request correlation:** each API response returns a bounded `X-Request-ID` in both
   its headers and answer payload, while structured logs retain the same identifier.
 - **Overload protection:** bounded inference concurrency rejects excess work with HTTP 503 and `Retry-After` instead of allowing unbounded queue growth.
+- **Per-client cost protection:** a bounded token bucket rejects bursty direct peers with HTTP 429 and `Retry-After` before they consume inference capacity or provider spend.
 - **Measured optimization:** a bounded TTL response cache and single-flight request coalescing report hit/miss/coalesced/bypass metrics while avoiding repeat retrieval, generation, token usage, and provider cost.
 - **Deadline-safe provider retries:** transient attempts, bounded delta-seconds or HTTP-date `Retry-After` guidance, backoff, and streamed responses share one monotonic request budget, so retries cannot silently multiply the configured timeout.
 - **Deployment path:** a non-root Docker image with liveness checks and a credential-free mock mode for CI.
@@ -316,6 +317,20 @@ export RAG_MAX_CONCURRENT_REQUESTS=4
 export RAG_QUEUE_TIMEOUT_SECONDS=0.05
 ```
 
+Each direct peer also receives a per-process token bucket. The defaults refill at
+two requests per second, permit a burst of 20, and retain at most 10,000 client
+keys. Tune them for the provider budget and expected traffic:
+
+```bash
+export RAG_RATE_LIMIT_REQUESTS_PER_SECOND=2
+export RAG_RATE_LIMIT_BURST=20
+export RAG_RATE_LIMIT_MAX_CLIENTS=10000
+```
+
+Requests that exhaust their client bucket return HTTP 429 with `Retry-After`
+before acquiring inference capacity. Client identifiers are retained only in the
+bounded in-memory limiter and are never used as Prometheus labels.
+
 When all slots remain occupied beyond the queue timeout, `/answer` returns HTTP
 503 with `Retry-After: 1`. This bounds queued work while leaving liveness,
 readiness, and metrics responsive during overload.
@@ -387,6 +402,7 @@ The endpoint exposes:
 - `rag_admission_wait_seconds{outcome="admitted|rejected"}`
 - `rag_overload_rejections_total`
 - `rag_auth_rejections_total`
+- `rag_rate_limit_rejections_total`
 - `rag_service_ready`
 
 Prometheus can calculate p50 and p95 latency from the request and stage histograms.
@@ -483,5 +499,5 @@ These tests require no model download, external service, or API key. CI also bui
 - Grounding diagnostics measure lexical evidence coverage, not semantic entailment; supported wording can still be factually wrong.
 - The committed latency benchmark measures deterministic serving overhead, not live model or provider latency.
 - Full generation requires an OpenRouter key, local model storage, and enough memory for the embedding model.
-- Per-client rate limiting, cross-service distributed tracing, and multi-worker Prometheus aggregation are not yet implemented.
+- Rate limiting is local to one process and keys the direct peer address; deployments behind a proxy or with multiple workers need trusted client-identity propagation and a shared limiter. Cross-service distributed tracing and multi-worker Prometheus aggregation are not yet implemented.
 - Web content and reference answers are a point-in-time snapshot and should be refreshed before evaluating current facts.

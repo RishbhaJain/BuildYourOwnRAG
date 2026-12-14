@@ -146,6 +146,27 @@ def test_bearer_auth_configuration_rejects_surrounding_whitespace():
         create_app(build_mock_pipeline, api_key=" secret ")
 
 
+def test_per_client_rate_limit_rejects_before_inference_capacity():
+    app = create_app(
+        build_mock_pipeline,
+        rate_limit_requests_per_second=1,
+        rate_limit_burst=1,
+        rate_limit_max_clients=10,
+    )
+
+    with TestClient(app) as client:
+        assert client.post("/answer", json={"question": "first"}).status_code == 200
+        rejected = client.post("/answer", json={"question": "second"})
+        metrics = client.get("/metrics").text
+
+    assert rejected.status_code == 429
+    assert rejected.json() == {"detail": "RAG request rate limit exceeded"}
+    assert rejected.headers["Retry-After"] == "1"
+    assert "rag_rate_limit_rejections_total 1.0" in metrics
+    assert 'rag_requests_total{status="rate_limited"} 1.0' in metrics
+    assert "rag_in_flight_requests 0.0" in metrics
+
+
 def test_whitespace_question_is_rejected():
     with TestClient(create_app(build_mock_pipeline)) as client:
         response = client.post("/answer", json={"question": "   "})
@@ -336,6 +357,9 @@ def test_overload_is_rejected_without_starting_extra_inference():
     [
         ({"max_concurrent_requests": 0}, "must be at least 1"),
         ({"queue_timeout_seconds": -0.1}, "must not be negative"),
+        ({"rate_limit_requests_per_second": 0}, "must be positive"),
+        ({"rate_limit_burst": 0}, "positive integer"),
+        ({"rate_limit_max_clients": 0}, "positive integer"),
     ],
 )
 def test_invalid_admission_configuration_fails_fast(kwargs, message):
