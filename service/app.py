@@ -23,6 +23,7 @@ from service.admission import RequestAdmissionController
 from service.auth import BearerTokenAuthenticator
 from service.metrics import ServiceMetrics
 from service.pipeline import RAGPipeline, create_pipeline_from_environment
+from service.rate_limit import TokenBucketRateLimiter
 
 logger = logging.getLogger(__name__)
 PipelineFactory = Callable[[], RAGPipeline]
@@ -75,6 +76,9 @@ def create_app(
     max_concurrent_requests: int | None = None,
     queue_timeout_seconds: float | None = None,
     api_key: str | None = None,
+    rate_limit_requests_per_second: float | None = None,
+    rate_limit_burst: int | None = None,
+    rate_limit_max_clients: int | None = None,
 ) -> FastAPI:
     metrics = ServiceMetrics()
     max_concurrent_requests = (
@@ -93,6 +97,23 @@ def create_app(
     )
     configured_api_key = api_key if api_key is not None else os.getenv("RAG_API_KEY")
     authenticator = BearerTokenAuthenticator(configured_api_key)
+    rate_limiter = TokenBucketRateLimiter(
+        requests_per_second=(
+            rate_limit_requests_per_second
+            if rate_limit_requests_per_second is not None
+            else float(os.getenv("RAG_RATE_LIMIT_REQUESTS_PER_SECOND", "2"))
+        ),
+        burst=(
+            rate_limit_burst
+            if rate_limit_burst is not None
+            else int(os.getenv("RAG_RATE_LIMIT_BURST", "20"))
+        ),
+        max_clients=(
+            rate_limit_max_clients
+            if rate_limit_max_clients is not None
+            else int(os.getenv("RAG_RATE_LIMIT_MAX_CLIENTS", "10000"))
+        ),
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -122,6 +143,7 @@ def create_app(
     app.state.metrics = metrics
     app.state.admission = admission
     app.state.authenticator = authenticator
+    app.state.rate_limiter = rate_limiter
 
     @app.middleware("http")
     async def correlate_request(request: Request, call_next):
@@ -171,6 +193,23 @@ def create_app(
         pipeline = app.state.pipeline
         if pipeline is None:
             raise HTTPException(status_code=503, detail="RAG pipeline is not ready")
+        client_key = request.client.host if request.client is not None else "unknown"
+        rate_limit = rate_limiter.check(client_key)
+        if not rate_limit.allowed:
+            metrics.observe_rate_limit_rejection()
+            logger.warning(
+                "RAG answer request rejected by per-client rate limit.",
+                extra=log_context,
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="RAG request rate limit exceeded",
+                headers={
+                    "Retry-After": str(
+                        max(1, math.ceil(rate_limit.retry_after_seconds))
+                    ),
+                },
+            )
 
         started = time.perf_counter()
         decision = await run_in_threadpool(admission.acquire)

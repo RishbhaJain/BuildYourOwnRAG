@@ -82,7 +82,13 @@ def run_benchmark(iterations: int, warmup: int) -> dict:
     if warmup < 0:
         raise ValueError("warmup must not be negative")
 
-    app = create_app(build_mock_pipeline)
+    benchmark_requests = 2 * (iterations + warmup)
+    app = create_app(
+        build_mock_pipeline,
+        rate_limit_requests_per_second=1,
+        rate_limit_burst=benchmark_requests,
+        rate_limit_max_clients=1,
+    )
     with TestClient(app) as client:
         baseline = _measure_mode(
             client,
@@ -106,7 +112,8 @@ def run_benchmark(iterations: int, warmup: int) -> dict:
     return {
         "schema_version": 2,
         "configuration": (
-            "FastAPI TestClient with deterministic mocked retrieval and generation"
+            "FastAPI TestClient with deterministic mocked retrieval and generation; "
+            "the rate-limit bucket is pre-sized to the declared benchmark workload"
         ),
         "iterations_per_mode": iterations,
         "warmup_requests_per_mode": warmup,
